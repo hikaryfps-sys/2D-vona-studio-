@@ -1,0 +1,6 @@
+{
+  "name": "NanoRig",
+  "description": "2D Puppet Animator Studio with rigging, spring physics, timeline keyframing, PSD/PNG import, optional AI part decomposition, and PNG/GIF/MP4 export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

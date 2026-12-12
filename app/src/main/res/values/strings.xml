@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">NanoRig</string>
+    <string name="studio_title">NanoRig 2D Puppet Animator</string>
+    <string name="menu_file">File</string>
+    <string name="menu_import_image">Import Image</string>
+    <string name="menu_cutout_decompose">Cut-out &amp; Decompose</string>
+    <string name="menu_rig_puppet">Rig Puppet</string>
+    <string name="menu_animate">Animate</string>
+    <string name="menu_physics_springs">Physics &amp; Springs</string>
+    <string name="menu_export">Export</string>
+    <string name="action_auto_decompose">Auto-Decompose Parts</string>
+    <string name="action_validate_rig">Valider le rig</string>
+    <string name="action_apply_physics">Apply Spring Physics</string>
+    <string name="action_play_preview">Play Preview</string>
+    <string name="action_pause_preview">Pause</string>
+</resources>
