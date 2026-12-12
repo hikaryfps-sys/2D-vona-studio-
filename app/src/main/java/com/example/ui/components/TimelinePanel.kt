@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,8 +40,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -50,15 +48,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.engine.RigEngine
 import com.example.model.BoneNode
 import com.example.model.InterpolationCurve
@@ -66,6 +72,7 @@ import com.example.model.Keyframe
 import com.example.ui.theme.StudioAccentBlue
 import com.example.ui.theme.StudioAccentRed
 import com.example.ui.theme.StudioBar
+import com.example.ui.theme.StudioBg
 import com.example.ui.theme.StudioBorder
 import com.example.ui.theme.StudioCard
 import com.example.ui.theme.StudioPanel
@@ -80,6 +87,7 @@ fun TimelinePanel(
     isPlaying: Boolean,
     isExpanded: Boolean,
     expandedBodyHeight: Dp,
+    isCompactHeight: Boolean,
     bones: List<BoneNode>,
     keyframes: List<Keyframe>,
     selectedBoneId: String?,
@@ -94,18 +102,24 @@ fun TimelinePanel(
     onCycleCurve: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val headerHeight = if (isCompactHeight) 28.dp else 34.dp
+    val trackLabelWidth = if (isCompactHeight) 96.dp else 118.dp
+    val curveGraphWidth = if (isCompactHeight) 114.dp else 148.dp
+    val textMeasurer = rememberTextMeasurer()
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(StudioPanel)
-            .border(1.dp, StudioBorder, RoundedCornerShape(14.dp))
+            .border(1.dp, StudioBorder, RoundedCornerShape(10.dp))
             .testTag("timeline_panel")
     ) {
-        // Header bar (44dp compact height, horizontally scrollable if narrow)
+        // Header bar matching Image 2: TIMELINE - ANIMATION SEQUENCE | transport | + Clé | slider | 24 / 120 | Framerate: 60 FPS
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(headerHeight)
                 .background(StudioBar)
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -115,79 +129,107 @@ fun TimelinePanel(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .weight(1f)
-                    .horizontalScroll(rememberScrollState())
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                IconButton(
-                    onClick = onToggleExpanded,
-                    modifier = Modifier.size(44.dp).testTag("timeline_collapse_button")
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .clickable(onClick = onToggleExpanded)
+                        .testTag("timeline_collapse_button"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isExpanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
                         contentDescription = if (isExpanded) "Replier timeline" else "Déplier timeline",
-                        tint = StudioTextPrimary
+                        tint = StudioTextPrimary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
+
                 Text(
-                    text = "TIMELINE",
-                    style = MaterialTheme.typography.titleSmall,
+                    text = "TIMELINE - ANIMATION SEQUENCE",
+                    fontSize = if (isCompactHeight) 10.sp else 11.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = StudioTextSecondary,
                     maxLines = 1
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                IconButton(onClick = { onSeekFrame(0) }, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Default.FirstPage, contentDescription = "Début", tint = StudioTextPrimary)
-                }
-                IconButton(onClick = { onStepFrame(-1) }, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Default.ChevronLeft, contentDescription = "Frame précédente", tint = StudioTextPrimary)
-                }
-                IconButton(
-                    onClick = onTogglePlay,
-                    modifier = Modifier.size(44.dp).testTag("timeline_play_button")
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Lecture",
-                        tint = StudioAccentRed
-                    )
-                }
-                IconButton(onClick = { onStepFrame(1) }, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Default.ChevronRight, contentDescription = "Frame suivante", tint = StudioTextPrimary)
-                }
-                IconButton(onClick = { onSeekFrame(totalFrames) }, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.LastPage, contentDescription = "Fin", tint = StudioTextPrimary)
-                }
 
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+
+                TimelineIconButton(
+                    icon = Icons.Default.FirstPage,
+                    contentDescription = "Début",
+                    onClick = { onSeekFrame(0) }
+                )
+                TimelineIconButton(
+                    icon = Icons.Default.ChevronLeft,
+                    contentDescription = "Frame précédente",
+                    onClick = { onStepFrame(-1) }
+                )
+                TimelineIconButton(
+                    icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Lecture",
+                    tint = StudioAccentRed,
+                    tag = "timeline_play_button",
+                    onClick = onTogglePlay
+                )
+                TimelineIconButton(
+                    icon = Icons.Default.ChevronRight,
+                    contentDescription = "Frame suivante",
+                    onClick = { onStepFrame(1) }
+                )
+                TimelineIconButton(
+                    icon = Icons.AutoMirrored.Filled.LastPage,
+                    contentDescription = "Fin",
+                    onClick = { onSeekFrame(totalFrames) }
+                )
+
+                Spacer(modifier = Modifier.width(2.dp))
 
                 Surface(
                     onClick = onAddKeyframe,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = StudioCard,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, StudioBorder),
-                    modifier = Modifier.heightIn(min = 44.dp).testTag("add_keyframe_button")
+                    border = BorderStroke(1.dp, StudioBorder),
+                    modifier = Modifier
+                        .height(22.dp)
+                        .testTag("add_keyframe_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, tint = StudioAccentRed, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("◆ Clé", style = MaterialTheme.typography.labelMedium, color = StudioTextPrimary)
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            tint = StudioAccentRed,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text("◆ Clé", fontSize = 10.sp, color = StudioTextPrimary, maxLines = 1)
                     }
                 }
-                IconButton(onClick = onDeleteKeyframe, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Default.Delete, contentDescription = "Supprimer image clé", tint = StudioTextSecondary)
-                }
+
+                TimelineIconButton(
+                    icon = Icons.Default.Delete,
+                    contentDescription = "Supprimer image clé",
+                    tint = StudioTextSecondary,
+                    onClick = onDeleteKeyframe
+                )
             }
 
-            // Frame Scrubber + Readout + FPS
+            // Right side: Scrubber slider + 24 / 120 + Framerate: 60 FPS
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(start = 6.dp, end = 4.dp)
+                modifier = Modifier.padding(start = 6.dp, end = 2.dp)
             ) {
                 Box(
-                    modifier = Modifier.width(96.dp).height(44.dp),
+                    modifier = Modifier
+                        .width(if (isCompactHeight) 68.dp else 92.dp)
+                        .height(22.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Slider(
@@ -202,14 +244,14 @@ fun TimelinePanel(
                     )
                 }
                 Text(
-                    text = "$currentFrame/$totalFrames",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "$currentFrame / $totalFrames",
+                    fontSize = 10.sp,
                     color = StudioTextPrimary,
                     maxLines = 1
                 )
                 Text(
-                    text = "$fps FPS",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Framerate: $fps FPS",
+                    fontSize = 10.sp,
                     color = StudioTextSecondary,
                     maxLines = 1
                 )
@@ -227,28 +269,39 @@ fun TimelinePanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(expandedBodyHeight)
-                        .padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 5.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Track list + Diamond Keyframe Ruler (scrollable so text never clips or overlaps!)
+                    // Left & Center: Ruler 0..120 + Bone tracks with connecting spline curves & diamonds
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
-                        // Frame ruler 0..120
+                        // Frame ruler 0..120 with numbered ticks & red current-frame badge
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(22.dp),
+                                .height(18.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier.width(120.dp),
-                                contentAlignment = Alignment.CenterStart
+                            Row(
+                                modifier = Modifier
+                                    .width(trackLabelWidth)
+                                    .padding(end = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Pistes d'os", style = MaterialTheme.typography.labelMedium, color = StudioTextSecondary, maxLines = 1)
+                                Text(
+                                    text = "Pistes d'os",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = StudioTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
+
                             Canvas(
                                 modifier = Modifier
                                     .weight(1f)
@@ -260,27 +313,71 @@ fun TimelinePanel(
                                         }
                                     }
                             ) {
-                                val step = 10
-                                for (f in 0..totalFrames step step) {
+                                val majorStep = if (size.width < 340f) 20 else 10
+                                val minorStep = 5
+                                val labelStyle = TextStyle(
+                                    color = StudioTextSecondary,
+                                    fontSize = 8.sp
+                                )
+
+                                for (f in 0..totalFrames step minorStep) {
                                     val x = (f.toFloat() / totalFrames.coerceAtLeast(1)) * size.width
+                                    val isMajor = f % majorStep == 0
                                     drawLine(
                                         color = StudioBorder,
-                                        start = Offset(x, size.height * 0.45f),
+                                        start = Offset(x, if (isMajor) size.height * 0.5f else size.height * 0.72f),
                                         end = Offset(x, size.height),
-                                        strokeWidth = 1.5f
+                                        strokeWidth = if (isMajor) 1.5f else 1f
                                     )
+                                    if (isMajor) {
+                                        val measured = textMeasurer.measure(f.toString(), style = labelStyle)
+                                        val tx = (x - measured.size.width / 2f)
+                                            .coerceIn(0f, (size.width - measured.size.width).coerceAtLeast(0f))
+                                        drawText(
+                                            textLayoutResult = measured,
+                                            topLeft = Offset(tx, 1f)
+                                        )
+                                    }
                                 }
+
+                                // Red playhead pill + marker line
                                 val playX = (currentFrame.toFloat() / totalFrames.coerceAtLeast(1)) * size.width
+                                val pillText = textMeasurer.measure(
+                                    currentFrame.toString(),
+                                    style = TextStyle(
+                                        color = StudioTextPrimary,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                                val pillW = (pillText.size.width + 10f).coerceAtLeast(18f)
+                                val pillH = (pillText.size.height + 2f).coerceAtLeast(12f)
+                                val pillX = (playX - pillW / 2f).coerceIn(0f, (size.width - pillW).coerceAtLeast(0f))
+                                drawRoundRect(
+                                    color = StudioAccentRed,
+                                    topLeft = Offset(pillX, 0f),
+                                    size = Size(pillW, pillH),
+                                    cornerRadius = CornerRadius(4f, 4f)
+                                )
+                                drawText(
+                                    textLayoutResult = pillText,
+                                    topLeft = Offset(
+                                        pillX + (pillW - pillText.size.width) / 2f,
+                                        (pillH - pillText.size.height) / 2f
+                                    )
+                                )
                                 drawLine(
                                     color = StudioAccentRed,
-                                    start = Offset(playX, 0f),
+                                    start = Offset(playX, pillH),
                                     end = Offset(playX, size.height),
-                                    strokeWidth = 2.5f
+                                    strokeWidth = 2f
                                 )
                             }
                         }
 
-                        // Scrollable Bone Keyframe Rows (fixed 22dp height per row so zero clipping!)
+                        HorizontalDivider(color = StudioBorder.copy(alpha = 0.6f), thickness = 1.dp)
+
+                        // Scrollable bone tracks
                         LazyColumn(
                             modifier = Modifier
                                 .weight(1f)
@@ -288,28 +385,38 @@ fun TimelinePanel(
                         ) {
                             items(bones, key = { it.id }) { bone ->
                                 val isSelected = bone.id == selectedBoneId
-                                val boneKeyframes = keyframes.filter { it.targetBoneId == bone.id }
+                                val boneKeyframes = keyframes
+                                    .filter { it.targetBoneId == bone.id }
+                                    .sortedBy { it.frame }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 24.dp)
+                                        .height(if (isCompactHeight) 16.dp else 19.dp)
                                         .clickable { onSelectBone(bone.id) },
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(
-                                        modifier = Modifier.width(120.dp).padding(end = 6.dp),
+                                        modifier = Modifier
+                                            .width(trackLabelWidth)
+                                            .padding(end = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(7.dp)
+                                                .size(6.dp)
                                                 .clip(CircleShape)
-                                                .background(if (isSelected) StudioAccentRed else StudioAccentBlue)
+                                                .background(
+                                                    when {
+                                                        isSelected -> StudioAccentRed
+                                                        boneKeyframes.isNotEmpty() -> StudioAccentRed.copy(alpha = 0.7f)
+                                                        else -> StudioTextSecondary.copy(alpha = 0.45f)
+                                                    }
+                                                )
                                         )
-                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = bone.name,
-                                            style = MaterialTheme.typography.bodySmall,
+                                            fontSize = if (isCompactHeight) 9.sp else 10.sp,
                                             color = if (isSelected) StudioTextPrimary else StudioTextSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -320,7 +427,7 @@ fun TimelinePanel(
                                         modifier = Modifier
                                             .weight(1f)
                                             .fillMaxHeight()
-                                            .background(if (isSelected) StudioCard.copy(alpha = 0.45f) else StudioBar.copy(alpha = 0.5f))
+                                            .background(if (isSelected) StudioCard.copy(alpha = 0.45f) else StudioBg.copy(alpha = 0.45f))
                                             .pointerInput(totalFrames, boneKeyframes) {
                                                 detectTapGestures { offset ->
                                                     val tappedFrame = ((offset.x / size.width.coerceAtLeast(1)) * totalFrames).toInt()
@@ -336,23 +443,58 @@ fun TimelinePanel(
                                     ) {
                                         val cy = size.height / 2f
                                         drawLine(
-                                            color = StudioBorder,
+                                            color = StudioBorder.copy(alpha = 0.65f),
                                             start = Offset(0f, cy),
                                             end = Offset(size.width, cy),
-                                            strokeWidth = 1.5f
+                                            strokeWidth = 1f
                                         )
 
+                                        // Connect consecutive keyframes with red segment or curve spline matching Image 2
+                                        if (boneKeyframes.size >= 2) {
+                                            for (idx in 0 until boneKeyframes.lastIndex) {
+                                                val k1 = boneKeyframes[idx]
+                                                val k2 = boneKeyframes[idx + 1]
+                                                val x1 = (k1.frame.toFloat() / totalFrames.coerceAtLeast(1)) * size.width
+                                                val x2 = (k2.frame.toFloat() / totalFrames.coerceAtLeast(1)) * size.width
+                                                val isActiveSpan = currentFrame in k1.frame..k2.frame
+                                                val arcHeight = ((k2.rotationDeg - k1.rotationDeg) / 45f)
+                                                    .coerceIn(-1f, 1f) * (size.height * 0.34f)
+                                                val spanPath = Path().apply {
+                                                    moveTo(x1, cy)
+                                                    cubicTo(
+                                                        x1 + (x2 - x1) * 0.35f,
+                                                        cy - arcHeight,
+                                                        x1 + (x2 - x1) * 0.65f,
+                                                        cy - arcHeight,
+                                                        x2,
+                                                        cy
+                                                    )
+                                                }
+                                                drawPath(
+                                                    path = spanPath,
+                                                    color = if (isSelected || isActiveSpan) {
+                                                        StudioAccentRed.copy(alpha = 0.85f)
+                                                    } else {
+                                                        StudioTextSecondary.copy(alpha = 0.55f)
+                                                    },
+                                                    style = Stroke(width = 1.6f, cap = StrokeCap.Round)
+                                                )
+                                            }
+                                        }
+
+                                        // Playhead vertical line
                                         val playX = (currentFrame.toFloat() / totalFrames.coerceAtLeast(1)) * size.width
                                         drawLine(
-                                            color = StudioAccentRed.copy(alpha = 0.7f),
+                                            color = StudioAccentRed.copy(alpha = 0.75f),
                                             start = Offset(playX, 0f),
                                             end = Offset(playX, size.height),
-                                            strokeWidth = 2f
+                                            strokeWidth = 1.8f
                                         )
 
+                                        // Keyframe diamonds
                                         for (kf in boneKeyframes) {
                                             val kx = (kf.frame.toFloat() / totalFrames.coerceAtLeast(1)) * size.width
-                                            val r = 6f
+                                            val r = if (isCompactHeight) 4.5f else 5.5f
                                             val diamond = Path().apply {
                                                 moveTo(kx, cy - r)
                                                 lineTo(kx + r, cy)
@@ -360,9 +502,9 @@ fun TimelinePanel(
                                                 lineTo(kx - r, cy)
                                                 close()
                                             }
-                                            val color = if (kf.frame == currentFrame) StudioAccentRed else StudioTextPrimary
-                                            drawPath(diamond, color = color)
-                                            drawPath(diamond, color = StudioBar, style = Stroke(width = 1.2f))
+                                            val fill = if (kf.frame == currentFrame) StudioAccentRed else StudioTextPrimary
+                                            drawPath(diamond, color = fill)
+                                            drawPath(diamond, color = StudioBar, style = Stroke(width = 1f))
                                         }
                                     }
                                 }
@@ -370,37 +512,39 @@ fun TimelinePanel(
                         }
                     }
 
-                    // Interpolation Curve Mini-Graph
+                    // Right Curve Mini-Graph matching Image 2
                     Column(
                         modifier = Modifier
-                            .width(148.dp)
+                            .width(curveGraphWidth)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(StudioBar)
-                            .border(1.dp, StudioBorder, RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(StudioBg)
+                            .border(1.dp, StudioBorder, RoundedCornerShape(8.dp))
                             .clickable { onCycleCurve() }
-                            .padding(6.dp)
+                            .padding(5.dp)
                             .testTag("timeline_curve_graph")
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Courbe", style = MaterialTheme.typography.bodySmall, color = StudioTextSecondary)
-                            Text(activeCurve.label, style = MaterialTheme.typography.labelMedium, color = StudioAccentBlue)
+                            Text("Courbe", fontSize = 9.sp, color = StudioTextSecondary)
+                            Text(activeCurve.label, fontSize = 9.sp, fontWeight = FontWeight.Medium, color = StudioAccentBlue)
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            val pad = 6f
+                            val pad = 4f
                             val w = (size.width - pad * 2).coerceAtLeast(1f)
                             val h = (size.height - pad * 2).coerceAtLeast(1f)
 
-                            drawLine(
-                                color = StudioBorder,
-                                start = Offset(pad, pad + h),
-                                end = Offset(pad + w, pad),
-                                strokeWidth = 1f
-                            )
+                            // Subtle grid matching Image 2
+                            for (i in 1..3) {
+                                val gx = pad + (w * i / 4f)
+                                val gy = pad + (h * i / 4f)
+                                drawLine(StudioBorder.copy(alpha = 0.35f), Offset(gx, pad), Offset(gx, pad + h), 1f)
+                                drawLine(StudioBorder.copy(alpha = 0.35f), Offset(pad, gy), Offset(pad + w, gy), 1f)
+                            }
 
                             val path = Path()
                             val steps = 32
@@ -408,20 +552,48 @@ fun TimelinePanel(
                                 val t = i.toFloat() / steps
                                 val v = RigEngine.evaluateCurve(t, activeCurve)
                                 val px = pad + t * w
-                                val py = pad + h - (v * h * 0.8f + h * 0.1f)
+                                val py = pad + h - (v * h * 0.78f + h * 0.11f)
                                 if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
                             }
                             drawPath(
                                 path = path,
                                 color = StudioTextPrimary,
-                                style = Stroke(width = 2.5f, cap = StrokeCap.Round)
+                                style = Stroke(width = 2.2f, cap = StrokeCap.Round)
                             )
-                            drawCircle(color = StudioAccentRed, radius = 4f, center = Offset(pad, pad + h * 0.9f))
-                            drawCircle(color = StudioAccentBlue, radius = 4f, center = Offset(pad + w, pad + h * 0.1f))
+                            drawCircle(color = StudioAccentRed, radius = 3.5f, center = Offset(pad, pad + h * 0.89f))
+                            drawCircle(
+                                color = StudioTextPrimary,
+                                radius = 3.5f,
+                                center = Offset(pad + w * 0.5f, pad + h - (RigEngine.evaluateCurve(0.5f, activeCurve) * h * 0.78f + h * 0.11f))
+                            )
+                            drawCircle(color = StudioAccentBlue, radius = 3.5f, center = Offset(pad + w, pad + h * 0.11f))
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TimelineIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: androidx.compose.ui.graphics.Color = StudioTextPrimary,
+    tag: String? = null,
+    onClick: () -> Unit
+) {
+    val base = Modifier
+        .size(22.dp)
+        .clip(RoundedCornerShape(5.dp))
+        .clickable(onClick = onClick)
+    val mod = if (tag != null) base.testTag(tag) else base
+    Box(modifier = mod, contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(15.dp)
+        )
     }
 }

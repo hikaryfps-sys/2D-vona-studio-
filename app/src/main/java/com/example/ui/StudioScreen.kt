@@ -48,9 +48,11 @@ import com.example.model.StudioSection
 import com.example.ui.components.DecomposeConfirmDialog
 import com.example.ui.components.ExportMenuDialog
 import com.example.ui.components.FileMenuDialog
+import com.example.ui.components.GeminiApiConfigDialog
 import com.example.ui.components.ImportMenuDialog
 import com.example.ui.components.PuppetCanvas
-import com.example.ui.components.RightStudioPanel
+import com.example.ui.components.RightStudioDock
+import com.example.ui.components.RightStudioTabbedFallback
 import com.example.ui.components.StudioTopBar
 import com.example.ui.components.TimelinePanel
 import com.example.ui.theme.StudioAccentBlue
@@ -117,8 +119,15 @@ fun StudioScreen(
         if (uri != null) viewModel.exportMp4ToUri(context, uri)
     }
 
+    val exportSvgLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/svg+xml")
+    ) { uri ->
+        if (uri != null) viewModel.exportSvgToUri(context, uri)
+    }
+
     LaunchedEffect(Unit) {
         viewModel.refreshSavedProjects(context)
+        viewModel.initGeminiPrefs(context)
     }
 
     LaunchedEffect(state.statusMessage) {
@@ -144,20 +153,12 @@ fun StudioScreen(
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         val isCompactHeight = maxHeight < 460.dp
-        val timelineBodyHeight = if (isCompactHeight) (maxHeight * 0.22f).coerceIn(58.dp, 76.dp) else 124.dp
-        var didAutoCollapseCompact by remember { mutableStateOf(false) }
-
-        LaunchedEffect(isCompactHeight) {
-            if (isCompactHeight && !didAutoCollapseCompact) {
-                didAutoCollapseCompact = true
-                viewModel.setTimelineExpanded(false)
-            }
-        }
+        val timelineBodyHeight = if (isCompactHeight) 70.dp else 112.dp
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .padding(horizontal = 5.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             // Top bar
@@ -167,8 +168,11 @@ fun StudioScreen(
                 activeSection = state.activeSection,
                 isRigValidated = state.project.isRigValidated,
                 isPlaying = state.isPlaying,
+                hasCustomApiKey = state.geminiApiState.hasSavedKey,
+                activeModelId = state.geminiApiState.selectedModel,
                 canUndo = state.canUndo,
                 canRedo = state.canRedo,
+                isCompactHeight = isCompactHeight,
                 onSelectSection = { section ->
                     viewModel.selectSection(section)
                     when (section) {
@@ -189,28 +193,29 @@ fun StudioScreen(
                 },
                 onUndo = viewModel::undo,
                 onRedo = viewModel::redo,
+                onOpenApiConfig = viewModel::openApiConfigDialog,
                 onAutoDecompose = viewModel::openDecomposeConfirmation,
                 onValidateRig = viewModel::validateRig,
                 onApplyPhysics = { viewModel.applySpringPhysicsPreset("Spring") },
                 onTogglePlay = viewModel::togglePlayback,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(1.dp, StudioBorder, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .border(1.dp, StudioBorder, RoundedCornerShape(10.dp))
             )
 
-            // Center Workspace: Canvas (left/center) + Right Tabbed Panel
+            // Center Workspace: Canvas (left/center) + Right 2-column Studio Dock
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 110.dp)
+                    .heightIn(min = 120.dp)
                     .fillMaxWidth()
             ) {
                 val isWide = maxWidth >= 520.dp
                 if (isWide) {
-                    val panelWidth = (maxWidth * 0.33f).coerceIn(240.dp, 340.dp)
+                    val rightDockWidth = (maxWidth * 0.48f).coerceIn(330.dp, 460.dp)
                     Row(
                         modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         PuppetCanvas(
                             project = state.project,
@@ -230,6 +235,8 @@ fun StudioScreen(
                             onZoomPan = viewModel::updateZoomPan,
                             onResetView = viewModel::resetZoomPan,
                             onToggleSkeleton = viewModel::toggleSkeletonOverlay,
+                            onAutoRigOffline = viewModel::autoFitSkeletonOffline,
+                            onAutoRigAi = viewModel::autoRigWithAi,
                             onOpenImport = { showImportDialog = true },
                             onLoadSamplePuppet = viewModel::loadSampleEightLayerPuppet,
                             modifier = Modifier
@@ -237,8 +244,7 @@ fun StudioScreen(
                                 .fillMaxHeight()
                         )
 
-                        RightStudioPanel(
-                            activeTab = state.rightPanelTab,
+                        RightStudioDock(
                             layers = state.project.layers,
                             bones = state.project.bones,
                             selectedLayerId = state.selectedLayerId,
@@ -248,7 +254,7 @@ fun StudioScreen(
                             physics = state.project.physics,
                             activeCurve = state.activeCurve,
                             decomposeState = state.decomposeState,
-                            onSelectTab = viewModel::selectRightTab,
+                            isCompactHeight = isCompactHeight,
                             onAddPngLayer = {
                                 pngPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -262,24 +268,27 @@ fun StudioScreen(
                             onDeleteLayer = viewModel::deleteLayer,
                             onSetLayerParentBone = viewModel::setLayerParentBone,
                             onToggleEditPivot = viewModel::toggleEditPivotMode,
-                            onSelectBone = viewModel::selectBone,
                             onSetBoneRotation = viewModel::setSelectedBoneRotation,
                             onSelectCurve = viewModel::setActiveCurve,
+                            onAddKeyframe = viewModel::addOrUpdateKeyframeAtCurrentFrame,
                             onApplyPreset = viewModel::applySpringPhysicsPreset,
+                            onApplyHeadNod = viewModel::applyHeadNodAnimationPreset,
                             onUpdatePhysics = viewModel::updatePhysics,
                             onValidateCandidate = viewModel::validateDecomposeCandidate,
                             onRedoCandidate = viewModel::redoDecomposeCandidate,
                             onSkipCandidate = viewModel::skipDecomposeCandidate,
                             onCancelDecompose = viewModel::cancelAutoDecompose,
+                            onEnhanceSelectedLayer = viewModel::enhanceSelectedLayerWithAi,
+                            onOpenApiConfig = viewModel::openApiConfigDialog,
                             modifier = Modifier
-                                .width(panelWidth)
+                                .width(rightDockWidth)
                                 .fillMaxHeight()
                         )
                     }
                 } else {
                     Column(
                         modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         PuppetCanvas(
                             project = state.project,
@@ -299,15 +308,18 @@ fun StudioScreen(
                             onZoomPan = viewModel::updateZoomPan,
                             onResetView = viewModel::resetZoomPan,
                             onToggleSkeleton = viewModel::toggleSkeletonOverlay,
+                            onAutoRigOffline = viewModel::autoFitSkeletonOffline,
+                            onAutoRigAi = viewModel::autoRigWithAi,
                             onOpenImport = { showImportDialog = true },
                             onLoadSamplePuppet = viewModel::loadSampleEightLayerPuppet,
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(1.1f)
                                 .fillMaxWidth()
                         )
 
-                        RightStudioPanel(
+                        RightStudioTabbedFallback(
                             activeTab = state.rightPanelTab,
+                            onSelectTab = viewModel::selectRightTab,
                             layers = state.project.layers,
                             bones = state.project.bones,
                             selectedLayerId = state.selectedLayerId,
@@ -317,7 +329,6 @@ fun StudioScreen(
                             physics = state.project.physics,
                             activeCurve = state.activeCurve,
                             decomposeState = state.decomposeState,
-                            onSelectTab = viewModel::selectRightTab,
                             onAddPngLayer = {
                                 pngPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -331,17 +342,20 @@ fun StudioScreen(
                             onDeleteLayer = viewModel::deleteLayer,
                             onSetLayerParentBone = viewModel::setLayerParentBone,
                             onToggleEditPivot = viewModel::toggleEditPivotMode,
-                            onSelectBone = viewModel::selectBone,
                             onSetBoneRotation = viewModel::setSelectedBoneRotation,
                             onSelectCurve = viewModel::setActiveCurve,
+                            onAddKeyframe = viewModel::addOrUpdateKeyframeAtCurrentFrame,
                             onApplyPreset = viewModel::applySpringPhysicsPreset,
+                            onApplyHeadNod = viewModel::applyHeadNodAnimationPreset,
                             onUpdatePhysics = viewModel::updatePhysics,
                             onValidateCandidate = viewModel::validateDecomposeCandidate,
                             onRedoCandidate = viewModel::redoDecomposeCandidate,
                             onSkipCandidate = viewModel::skipDecomposeCandidate,
                             onCancelDecompose = viewModel::cancelAutoDecompose,
+                            onEnhanceSelectedLayer = viewModel::enhanceSelectedLayerWithAi,
+                            onOpenApiConfig = viewModel::openApiConfigDialog,
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(0.9f)
                                 .fillMaxWidth()
                         )
                     }
@@ -356,6 +370,7 @@ fun StudioScreen(
                 isPlaying = state.isPlaying,
                 isExpanded = state.isTimelineExpanded,
                 expandedBodyHeight = timelineBodyHeight,
+                isCompactHeight = isCompactHeight,
                 bones = state.project.bones,
                 keyframes = state.project.keyframes,
                 selectedBoneId = state.selectedBoneId,
@@ -426,6 +441,18 @@ fun StudioScreen(
                 shape = RoundedCornerShape(14.dp)
             )
         }
+
+        if (state.geminiApiState.showConfigDialog) {
+            GeminiApiConfigDialog(
+                state = state.geminiApiState,
+                onApiKeyChanged = viewModel::updateApiKeyInput,
+                onFetchModels = { viewModel.fetchAvailableGeminiModels(context) },
+                onSelectModel = { modelId -> viewModel.selectGeminiModel(context, modelId) },
+                onClearKey = { viewModel.clearApiKey(context) },
+                onSave = { viewModel.saveApiConfig(context) },
+                onDismiss = viewModel::dismissApiConfigDialog
+            )
+        }
     }
 
     // Dialogs
@@ -466,6 +493,12 @@ fun StudioScreen(
     if (state.decomposeState.showConfirmDialog) {
         DecomposeConfirmDialog(
             state = state.decomposeState,
+            activeModelId = state.geminiApiState.selectedModel,
+            hasCustomApiKey = state.geminiApiState.hasSavedKey,
+            onOpenApiConfig = {
+                viewModel.dismissDecomposeConfirmation()
+                viewModel.openApiConfigDialog()
+            },
             onToggleSpec = viewModel::toggleDecomposeSpec,
             onConfirm = viewModel::startAutoDecompose,
             onDismiss = viewModel::dismissDecomposeConfirmation
@@ -482,6 +515,9 @@ fun StudioScreen(
             onExportPngComposite = {
                 pendingPngTransparent = false
                 exportPngLauncher.launch("${state.project.name}_f${state.currentFrame}_bg.png")
+            },
+            onExportSvg = {
+                exportSvgLauncher.launch("${state.project.name}.svg")
             },
             onExportGif = {
                 exportGifLauncher.launch("${state.project.name}.gif")

@@ -8,12 +8,14 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -25,8 +27,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -97,6 +101,8 @@ fun PuppetCanvas(
     onZoomPan: (zoomDelta: Float, panDx: Float, panDy: Float) -> Unit,
     onResetView: () -> Unit,
     onToggleSkeleton: () -> Unit,
+    onAutoRigOffline: () -> Unit,
+    onAutoRigAi: () -> Unit,
     onOpenImport: () -> Unit,
     onLoadSamplePuppet: () -> Unit,
     modifier: Modifier = Modifier
@@ -145,24 +151,24 @@ fun PuppetCanvas(
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(StudioPanel)
-                    .border(1.dp, StudioBorder, RoundedCornerShape(14.dp))
+                    .border(1.dp, StudioBorder, RoundedCornerShape(12.dp))
                     .verticalScroll(rememberScrollState())
-                    .padding(14.dp),
+                    .padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Layers,
                     contentDescription = null,
                     tint = StudioAccentBlue,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(26.dp)
                 )
                 Text(
                     text = "Aucun calque chargé",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     color = StudioTextPrimary
                 )
                 Text(
@@ -173,25 +179,27 @@ fun PuppetCanvas(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onOpenImport,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = StudioAccentRed),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 34.dp)
                             .testTag("empty_import_button")
                     ) {
-                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Importer PSD / PNG")
+                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Importer PSD / PNG", style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(
                         onClick = onLoadSamplePuppet,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(10.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, StudioBorder),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 34.dp)
                             .testTag("load_sample_puppet_button")
                     ) {
-                        Text("Pantin test (8 calques)", color = StudioTextPrimary)
+                        Text("Pantin test (8 calques)", style = MaterialTheme.typography.labelMedium, color = StudioTextPrimary)
                     }
                 }
             }
@@ -472,35 +480,36 @@ fun PuppetCanvas(
             }
         }
 
-        // Top-left canvas overlay controls (Skeleton visibility + Zoom reset)
+        // Compact top-left canvas overlay controls (unobtrusive, 26dp high)
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(5.dp)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
                 onClick = onToggleSkeleton,
-                shape = RoundedCornerShape(14.dp),
-                color = StudioBar.copy(alpha = 0.88f),
+                shape = RoundedCornerShape(8.dp),
+                color = StudioBar.copy(alpha = 0.82f),
                 border = androidx.compose.foundation.BorderStroke(1.dp, StudioBorder),
-                modifier = Modifier.heightIn(min = 44.dp)
+                modifier = Modifier.height(26.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = if (showSkeletonOverlay) Icons.Default.Visibility else Icons.Default.VisibilityOff,
                         contentDescription = "Afficher ou masquer le squelette",
                         tint = StudioAccentBlue,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(14.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (showSkeletonOverlay) "Squelette" else "Masqué",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (showSkeletonOverlay) "Rig" else "Masqué",
+                        style = MaterialTheme.typography.labelSmall,
                         color = StudioTextPrimary
                     )
                 }
@@ -508,27 +517,85 @@ fun PuppetCanvas(
 
             Surface(
                 onClick = onResetView,
-                shape = RoundedCornerShape(14.dp),
-                color = StudioBar.copy(alpha = 0.88f),
+                shape = RoundedCornerShape(8.dp),
+                color = StudioBar.copy(alpha = 0.82f),
                 border = androidx.compose.foundation.BorderStroke(1.dp, StudioBorder),
-                modifier = Modifier.heightIn(min = 44.dp)
+                modifier = Modifier.height(26.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Default.CenterFocusStrong,
                         contentDescription = "Recentrer la vue",
                         tint = StudioTextSecondary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(14.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "${(canvasZoom * 100).toInt()}%",
                         style = MaterialTheme.typography.labelSmall,
                         color = StudioTextPrimary
                     )
+                }
+            }
+
+            if (project.layers.isNotEmpty()) {
+                Surface(
+                    onClick = onAutoRigOffline,
+                    shape = RoundedCornerShape(8.dp),
+                    color = StudioBar.copy(alpha = 0.84f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, StudioAccentBlue.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .height(26.dp)
+                        .testTag("auto_rig_offline_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MyLocation,
+                            contentDescription = "Placer automatiquement les points",
+                            tint = StudioAccentBlue,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Auto-Rig",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioTextPrimary
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onAutoRigAi,
+                    shape = RoundedCornerShape(8.dp),
+                    color = StudioBar.copy(alpha = 0.84f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, StudioAccentRed.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .height(26.dp)
+                        .testTag("auto_rig_ai_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = "Affiner les articulations par IA",
+                            tint = StudioAccentRed,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Auto-Rig IA",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioTextPrimary
+                        )
+                    }
                 }
             }
         }

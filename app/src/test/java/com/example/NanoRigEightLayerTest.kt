@@ -2,13 +2,19 @@ package com.example
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.example.ai.GeminiApiPreferences
+import com.example.engine.AutoRigEngine
 import com.example.engine.RigEngine
 import com.example.engine.SamplePuppetFactory
 import com.example.io.ChromaKeyProcessor
@@ -164,11 +170,19 @@ class NanoRigEightLayerTest {
         assertTrue(gifBytes.size > 100)
         val header = String(gifBytes, 0, 6, Charsets.US_ASCII)
         assertTrue(header == "GIF89a" || header == "GIF87a")
+
+        // 4. Animated SVG vector export
+        val svgOut = ByteArrayOutputStream()
+        val svgRes = ExportEngine.exportAnimatedSvg(shortProj, svgOut)
+        assertTrue(svgRes.isSuccess)
+        val svgText = svgOut.toString(Charsets.UTF_8.name())
+        assertTrue(svgText.contains("<svg"))
+        assertTrue(svgText.contains("<animateTransform"))
     }
 
     @Test
     @Config(sdk = [36], qualifiers = "w760dp-h360dp-land")
-    fun `studio ui loads 8 layers validates rig and switches tabs without crash`() {
+    fun `studio ui matches image 2 layout loads 8 layers validates rig and saves api config`() {
         val vm = StudioViewModel()
         composeTestRule.setContent {
             NanoRigTheme {
@@ -177,51 +191,66 @@ class NanoRigEightLayerTest {
         }
         composeTestRule.waitForIdle()
 
-        // Verify canvas is visibly rendered on phone landscape (>= 45% of screen height)
+        // Verify canvas keeps substantial height on phone landscape even with expanded timeline
         val canvasBounds = composeTestRule.onNodeWithTag("puppet_canvas").fetchSemanticsNode().boundsInRoot
         assertTrue(
-            "Canvas height must be >= 150px on phone landscape, got ${canvasBounds.height}",
-            canvasBounds.height >= 150f
+            "Canvas height must be >= 130px on phone landscape with expanded timeline, got ${canvasBounds.height}",
+            canvasBounds.height >= 130f
         )
+
+        // Verify Image-2 top bar & simultaneously visible 2-column dock + expanded timeline
+        composeTestRule.onNodeWithText("AUTO-DECOMPOSE PARTS").assertIsDisplayed()
+        composeTestRule.onNodeWithText("GENERATE RIG").assertIsDisplayed()
+        composeTestRule.onNodeWithText("APPLY SPRING PHYSICS").assertIsDisplayed()
+        composeTestRule.onNodeWithText("PLAY PREVIEW").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("layers_panel").assertIsDisplayed()
+        composeTestRule.onNodeWithText("LAYERS / PUPPET PARTS").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("presets_physics_panel").assertIsDisplayed()
+        composeTestRule.onNodeWithText("ANIMATION PRESETS / PHYSICS").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("part_preview_panel").assertIsDisplayed()
+        composeTestRule.onNodeWithText("PART DECOMPOSITION PREVIEW").assertIsDisplayed()
+
         composeTestRule.onNodeWithTag("timeline_panel").assertIsDisplayed()
-        composeTestRule.onNodeWithText("TIMELINE").assertIsDisplayed()
-        composeTestRule.onNodeWithText("60 FPS").assertIsDisplayed()
+        composeTestRule.onNodeWithText("TIMELINE - ANIMATION SEQUENCE").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Pistes d'os").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Courbe").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Framerate: 60 FPS").assertIsDisplayed()
+
+        // Verify Image-2 preset options exist and can be tapped
+        composeTestRule.onNodeWithText("NanoRig Spring").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Fluid S-Curve").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("head_nod_preset_row").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(vm.uiState.value.project.keyframes.any { kf ->
+            vm.uiState.value.project.bones.find { it.id == kf.targetBoneId }?.role == BoneRole.HEAD &&
+                kf.rotationDeg == 14f
+        })
 
         // Load 8-layer sample puppet
         composeTestRule.onNodeWithTag("load_sample_puppet_button").performClick()
         composeTestRule.waitForIdle()
 
-        // Verify Layer 01 is displayed alongside the canvas
+        // Verify Layer 01 and AI Recalque enhance button are displayed alongside the canvas
         composeTestRule.onNodeWithTag("layer_item_Layer 01 Halo_Ring_Rot").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("enhance_layer_ai_button").assertIsDisplayed()
 
-        // Expand timeline on compact phone and verify canvas remains substantial and "Pistes d'os" is displayed
+        // Collapse and re-expand timeline on compact phone
         composeTestRule.onNodeWithTag("timeline_collapse_button").performClick()
         composeTestRule.waitForIdle()
-        val expandedCanvasBounds = composeTestRule.onNodeWithTag("puppet_canvas").fetchSemanticsNode().boundsInRoot
+        val collapsedCanvasBounds = composeTestRule.onNodeWithTag("puppet_canvas").fetchSemanticsNode().boundsInRoot
         assertTrue(
-            "Canvas height when timeline is expanded must stay >= 100px, got ${expandedCanvasBounds.height}",
-            expandedCanvasBounds.height >= 100f
+            "Canvas height when timeline collapsed must grow >= 200px, got ${collapsedCanvasBounds.height}",
+            collapsedCanvasBounds.height >= 200f
         )
-        composeTestRule.onNodeWithText("Pistes d'os").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Courbe").assertIsDisplayed()
-
-        // Collapse timeline back before switching tabs
         composeTestRule.onNodeWithTag("timeline_collapse_button").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Pistes d'os").assertIsDisplayed()
 
         // Validate Rig -> transitions to Animate
         composeTestRule.onNodeWithTag("validate_rig_button").performClick()
         composeTestRule.waitForIdle()
         assertTrue(vm.uiState.value.project.isRigValidated)
-
-        // Switch to Presets & Physics tab
-        composeTestRule.onNodeWithTag("right_tab_presets_physics").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Ressort cheveux").assertIsDisplayed()
-
-        // Switch to Part Preview tab
-        composeTestRule.onNodeWithTag("right_tab_part_preview").performClick()
-        composeTestRule.waitForIdle()
 
         // Add keyframe and test Undo/Redo
         composeTestRule.onNodeWithTag("add_keyframe_button").performClick()
@@ -230,6 +259,112 @@ class NanoRigEightLayerTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("redo_button").performClick()
         composeTestRule.waitForIdle()
+
+        // Open Gemini API & Models config dialog, enter key, pick a model, and save
+        composeTestRule.onNodeWithTag("api_config_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("gemini_api_key_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("fetch_gemini_models_button").assertIsDisplayed()
+        vm.updateApiKeyInput("AIzaTestKey123")
+        composeTestRule.onNodeWithTag("gemini_model_item_gemini-2.5-flash-image").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("save_gemini_api_button").performClick()
+        composeTestRule.waitForIdle()
+
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("AIzaTestKey123", GeminiApiPreferences.loadApiKey(ctx))
+        assertEquals("gemini-2.5-flash-image", GeminiApiPreferences.loadSelectedModel(ctx))
+
+        // Verify Auto-Rig & Auto-Rig IA pills appear when layers are loaded
+        composeTestRule.onNodeWithTag("auto_rig_offline_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("auto_rig_ai_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("auto_rig_offline_button").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(15, vm.uiState.value.project.bones.size)
+    }
+
+    @Test
+    fun `auto rig detects off center white background character and raised arm pose`() {
+        val w = 320
+        val h = 400
+        val pixels = IntArray(w * h) { Color.WHITE }
+
+        fun fillRect(x0: Int, y0: Int, x1: Int, y1: Int, color: Int) {
+            for (y in y0.coerceAtLeast(0) until y1.coerceAtMost(h)) {
+                for (x in x0.coerceAtLeast(0) until x1.coerceAtMost(w)) {
+                    pixels[y * w + x] = color
+                }
+            }
+        }
+
+        fun fillOval(cx: Float, cy: Float, rx: Float, ry: Float, color: Int) {
+            for (y in (cy - ry).toInt().coerceAtLeast(0)..(cy + ry).toInt().coerceAtMost(h - 1)) {
+                for (x in (cx - rx).toInt().coerceAtLeast(0)..(cx + rx).toInt().coerceAtMost(w - 1)) {
+                    val nx = (x - cx) / rx
+                    val ny = (y - cy) / ry
+                    if (nx * nx + ny * ny <= 1f) {
+                        pixels[y * w + x] = color
+                    }
+                }
+            }
+        }
+
+        fun drawThickLine(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float, color: Int) {
+            val steps = (hypot(x1 - x0, y1 - y0) * 1.5f).toInt().coerceAtLeast(1)
+            for (i in 0..steps) {
+                val t = i.toFloat() / steps.toFloat()
+                fillOval(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, radius, radius, color)
+            }
+        }
+
+        val darkCloth = Color.rgb(34, 38, 46)
+        val skinColor = Color.rgb(245, 214, 198)
+        val haloColor = Color.rgb(220, 48, 62)
+        val armColor = Color.rgb(42, 46, 56)
+
+        // Off-center character shifted LEFT around x = 100 (0.31 * w), halo above/right at x = 138
+        fillOval(138f, 32f, 28f, 10f, haloColor)
+        fillOval(138f, 32f, 20f, 5f, Color.WHITE)
+        // Hair & Head centered around x = 100, y = 96
+        fillOval(100f, 96f, 32f, 36f, darkCloth)
+        fillOval(100f, 98f, 22f, 24f, skinColor)
+        // Neck at x = 100, y = 136
+        fillRect(92, 120, 108, 146, skinColor)
+        // Torso & skirt cropped at bottom around x = 100
+        fillRect(66, 146, 134, 255, darkCloth)
+        fillRect(56, 250, 144, 385, darkCloth)
+
+        // Left arm hanging down around x = 44
+        drawThickLine(66f, 158f, 46f, 210f, 9f, armColor)
+        drawThickLine(46f, 210f, 42f, 265f, 9f, armColor)
+
+        // Right arm raised upward above shoulder (like waving/salute) to (185, 85)
+        drawThickLine(134f, 158f, 174f, 145f, 9f, armColor)
+        drawThickLine(174f, 145f, 185f, 85f, 9f, armColor)
+
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(pixels, 0, w, 0, 0, w, h)
+
+        val bones = AutoRigEngine.detectAndBuildSkeleton(w, h, sourceImage = bmp)
+        val byRole = bones.associateBy { it.role }
+
+        val head = byRole.getValue(BoneRole.HEAD)
+        val chest = byRole.getValue(BoneRole.CHEST)
+        val pelvis = byRole.getValue(BoneRole.PELVIS)
+        val halo = byRole.getValue(BoneRole.HALO_CENTER)
+        val shoulderR = byRole.getValue(BoneRole.SHOULDER_R)
+        val wristR = byRole.getValue(BoneRole.WRIST_R)
+        val wristL = byRole.getValue(BoneRole.WRIST_L)
+
+        // Head & chest must follow the character shifted LEFT (< 130px instead of 160px center)
+        assertTrue("Expected HEAD shifted left (<130), got ${head.restX}", head.restX < 130f)
+        assertTrue("Expected CHEST shifted left (<130), got ${chest.restX}", chest.restX < 130f)
+        assertTrue("Expected PELVIS below CHEST", pelvis.restY > chest.restY)
+        // Halo should be detected above head & shifted toward the right halo ring
+        assertTrue("Expected HALO above HEAD", halo.restY < head.restY)
+        assertTrue("Expected HALO right of HEAD (${halo.restX} > ${head.restX})", halo.restX > head.restX)
+        // Raised right wrist should be above right shoulder, while lowered left wrist stays lower
+        assertTrue("Expected raised WRIST_R above SHOULDER_R (${wristR.restY} < ${shoulderR.restY})", wristR.restY < shoulderR.restY)
+        assertTrue("Expected WRIST_L lower than WRIST_R (${wristL.restY} > ${wristR.restY})", wristL.restY > wristR.restY)
     }
 
     /**

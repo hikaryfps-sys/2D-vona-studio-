@@ -10,7 +10,7 @@ enum class StudioSection(val label: String) {
     RIG("Rig Puppet"),
     ANIMATE("Animate"),
     PHYSICS("Physics & Springs"),
-    EXPORT("Export")
+    EXPORT("Export GIF/PNG/MP4")
 }
 
 enum class RightPanelTab(val label: String) {

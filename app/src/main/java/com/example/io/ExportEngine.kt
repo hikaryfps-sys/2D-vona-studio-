@@ -3,6 +3,7 @@ package com.example.io
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaFormat
+import android.util.Base64
 import android.util.Log
 import com.example.engine.RigEngine
 import com.example.model.PuppetProject
@@ -16,8 +17,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val TAG = "ExportEngine"
@@ -176,6 +181,88 @@ object ExportEngine {
         } finally {
             renderedBitmaps.forEach { it.recycle() }
             tempFile.delete()
+        }
+    }
+
+    /**
+     * Exports the rigged puppet + all visible layers + bone/physics animation as an animated SVG vector file.
+     * Every layer embeds SMIL <animateTransform> trajectories evaluated from RigEngine across 0..totalFrames.
+     */
+    suspend fun exportAnimatedSvg(
+        project: PuppetProject,
+        outputStream: OutputStream
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val w = project.canvasWidth.coerceAtLeast(1)
+            val h = project.canvasHeight.coerceAtLeast(1)
+            val visibleLayers = project.layers.filter { it.visible }.sortedBy { it.zOrder }
+            val step = if (project.totalFrames >= 60) 4 else 2
+            val sampledFrames = (0..project.totalFrames step step).toMutableList().apply {
+                if (lastOrNull() != project.totalFrames) add(project.totalFrames)
+            }
+            val durationSec = (project.totalFrames.toFloat() / project.fps.coerceAtLeast(1).toFloat())
+                .coerceAtLeast(0.5f)
+            val durStr = String.format(Locale.US, "%.2fs", durationSec)
+
+            val poses = sampledFrames.map { f -> RigEngine.evaluatePose(project, f) }
+            val keyTimesStr = sampledFrames.joinToString(";") { f ->
+                String.format(Locale.US, "%.3f", f.toFloat() / project.totalFrames.coerceAtLeast(1).toFloat())
+            }
+
+            val sb = StringBuilder()
+            sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+            sb.appendLine(
+                """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $w $h" width="$w" height="$h">"""
+            )
+            sb.appendLine("""  <rect width="$w" height="$h" fill="#181B21"/>""")
+
+            val matVals = FloatArray(9)
+            visibleLayers.forEachIndexed { idx, layer ->
+                val pngB64 = ByteArrayOutputStream().use { out ->
+                    layer.bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                }
+                val safeId = layer.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "layer_$idx" }
+
+                val translates = ArrayList<String>(poses.size)
+                val rotates = ArrayList<String>(poses.size)
+                poses.forEach { pose ->
+                    val state = pose.layerStates.find { it.layer.id == layer.id }
+                    if (state != null) {
+                        state.worldMatrix.getValues(matVals)
+                        val angleDeg = atan2(matVals[3].toDouble(), matVals[0].toDouble()) * (180.0 / PI)
+                        val wx = state.worldPivot.x
+                        val wy = state.worldPivot.y
+                        translates.add(String.format(Locale.US, "%.2f %.2f", wx, wy))
+                        rotates.add(String.format(Locale.US, "%.2f", angleDeg))
+                    } else {
+                        translates.add(String.format(Locale.US, "%.2f %.2f", layer.pivotX, layer.pivotY))
+                        rotates.add("0.00")
+                    }
+                }
+
+                val imgX = String.format(Locale.US, "%.2f", layer.x - layer.pivotX)
+                val imgY = String.format(Locale.US, "%.2f", layer.y - layer.pivotY)
+                val opacityStr = String.format(Locale.US, "%.2f", layer.opacity)
+
+                sb.appendLine("""  <g id="$safeId" opacity="$opacityStr">""")
+                sb.appendLine(
+                    """    <animateTransform attributeName="transform" type="translate" additive="replace" keyTimes="$keyTimesStr" values="${translates.joinToString(";")}" dur="$durStr" repeatCount="indefinite"/>"""
+                )
+                sb.appendLine("""    <g>""")
+                sb.appendLine(
+                    """      <animateTransform attributeName="transform" type="rotate" additive="replace" keyTimes="$keyTimesStr" values="${rotates.joinToString(";")}" dur="$durStr" repeatCount="indefinite"/>"""
+                )
+                sb.appendLine(
+                    """      <image x="$imgX" y="$imgY" width="${layer.bitmap.width}" height="${layer.bitmap.height}" href="data:image/png;base64,$pngB64"/>"""
+                )
+                sb.appendLine("""    </g>""")
+                sb.appendLine("""  </g>""")
+            }
+
+            sb.appendLine("""</svg>""")
+            outputStream.write(sb.toString().toByteArray(Charsets.UTF_8))
+            outputStream.flush()
         }
     }
 }

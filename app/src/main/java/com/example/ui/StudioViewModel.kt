@@ -10,6 +10,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiDecomposerService
 import com.example.ai.DecomposePartResult
+import com.example.ai.GeminiApiPreferences
+import com.example.ai.GeminiModelOption
+import com.example.engine.AutoRigEngine
 import com.example.engine.EvaluatedPose
 import com.example.engine.RigEngine
 import com.example.engine.SamplePuppetFactory
@@ -63,6 +66,17 @@ data class DecomposeSessionState(
     val lastErrorMessage: String? = null
 )
 
+data class GeminiApiUiState(
+    val showConfigDialog: Boolean = false,
+    val apiKeyInput: String = "",
+    val hasSavedKey: Boolean = false,
+    val selectedModel: String = GeminiApiPreferences.DEFAULT_MODEL_ID,
+    val availableModels: List<GeminiModelOption> = GeminiApiPreferences.DEFAULT_MODELS,
+    val isFetchingModels: Boolean = false,
+    val modelsStatusMessage: String? = null,
+    val modelsErrorMessage: String? = null
+)
+
 data class StudioUiState(
     val project: PuppetProject = PuppetProject(),
     val activeSection: StudioSection = StudioSection.IMPORT,
@@ -85,6 +99,7 @@ data class StudioUiState(
     val exportProgress: Float? = null,
     val savedProjects: List<SavedProjectSummary> = emptyList(),
     val decomposeState: DecomposeSessionState = DecomposeSessionState(),
+    val geminiApiState: GeminiApiUiState = GeminiApiUiState(),
     val showSkeletonOverlay: Boolean = true
 ) {
     val evaluatedPose: EvaluatedPose
@@ -109,6 +124,163 @@ class StudioViewModel : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             val list = ProjectStorage.listLocalProjects(context)
             _uiState.update { it.copy(savedProjects = list) }
+        }
+    }
+
+    fun initGeminiPrefs(context: Context) {
+        val savedKey = GeminiApiPreferences.loadApiKey(context)
+        val savedModel = GeminiApiPreferences.loadSelectedModel(context)
+        val cachedModels = GeminiApiPreferences.loadModels(context)
+        _uiState.update { s ->
+            s.copy(
+                geminiApiState = s.geminiApiState.copy(
+                    apiKeyInput = savedKey,
+                    hasSavedKey = savedKey.isNotBlank(),
+                    selectedModel = savedModel,
+                    availableModels = cachedModels
+                )
+            )
+        }
+    }
+
+    fun openApiConfigDialog() {
+        _uiState.update { s ->
+            s.copy(
+                geminiApiState = s.geminiApiState.copy(
+                    showConfigDialog = true,
+                    modelsErrorMessage = null
+                )
+            )
+        }
+    }
+
+    fun dismissApiConfigDialog() {
+        _uiState.update { s ->
+            s.copy(geminiApiState = s.geminiApiState.copy(showConfigDialog = false))
+        }
+    }
+
+    fun updateApiKeyInput(value: String) {
+        _uiState.update { s ->
+            s.copy(
+                geminiApiState = s.geminiApiState.copy(
+                    apiKeyInput = value,
+                    modelsErrorMessage = null
+                )
+            )
+        }
+    }
+
+    fun selectGeminiModel(context: Context, modelId: String) {
+        val clean = modelId.trim().ifBlank { GeminiApiPreferences.DEFAULT_MODEL_ID }
+        GeminiApiPreferences.saveSelectedModel(context, clean)
+        _uiState.update { s ->
+            s.copy(
+                geminiApiState = s.geminiApiState.copy(selectedModel = clean),
+                statusMessage = "Modèle Gemini sélectionné : $clean"
+            )
+        }
+    }
+
+    fun saveApiConfig(context: Context) {
+        val cur = _uiState.value.geminiApiState
+        val cleanKey = cur.apiKeyInput.trim()
+        val cleanModel = cur.selectedModel.trim().ifBlank { GeminiApiPreferences.DEFAULT_MODEL_ID }
+        GeminiApiPreferences.saveApiKey(context, cleanKey)
+        GeminiApiPreferences.saveSelectedModel(context, cleanModel)
+        _uiState.update { s ->
+            s.copy(
+                geminiApiState = s.geminiApiState.copy(
+                    showConfigDialog = false,
+                    apiKeyInput = cleanKey,
+                    hasSavedKey = cleanKey.isNotBlank(),
+                    selectedModel = cleanModel
+                ),
+                statusMessage = if (cleanKey.isNotBlank()) {
+                    "Clé API Gemini et modèle ($cleanModel) enregistrés"
+                } else {
+                    "Mode Firebase AI Logic actif ($cleanModel)"
+                }
+            )
+        }
+    }
+
+    fun clearApiKey(context: Context) {
+        GeminiApiPreferences.saveApiKey(context, "")
+        GeminiApiPreferences.saveSelectedModel(context, GeminiApiPreferences.DEFAULT_MODEL_ID)
+        GeminiApiPreferences.saveModels(context, GeminiApiPreferences.DEFAULT_MODELS)
+        _uiState.update { s ->
+            s.copy(
+                geminiApiState = s.geminiApiState.copy(
+                    apiKeyInput = "",
+                    hasSavedKey = false,
+                    selectedModel = GeminiApiPreferences.DEFAULT_MODEL_ID,
+                    availableModels = GeminiApiPreferences.DEFAULT_MODELS,
+                    modelsStatusMessage = "Clé effacée — mode par défaut restauré.",
+                    modelsErrorMessage = null
+                )
+            )
+        }
+    }
+
+    fun fetchAvailableGeminiModels(context: Context) {
+        val key = _uiState.value.geminiApiState.apiKeyInput.trim()
+        if (key.isBlank()) {
+            _uiState.update { s ->
+                s.copy(
+                    geminiApiState = s.geminiApiState.copy(
+                        modelsErrorMessage = "Saisissez d'abord votre clé API Gemini pour lister les modèles disponibles."
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { s ->
+                s.copy(
+                    geminiApiState = s.geminiApiState.copy(
+                        isFetchingModels = true,
+                        modelsErrorMessage = null,
+                        modelsStatusMessage = "Interrogation de l'API Gemini..."
+                    )
+                )
+            }
+            val result = aiDecomposer.fetchAvailableModels(key)
+            result.onSuccess { fetched ->
+                GeminiApiPreferences.saveApiKey(context, key)
+                GeminiApiPreferences.saveModels(context, fetched)
+                val currentSelected = _uiState.value.geminiApiState.selectedModel
+                val nextSelected = if (fetched.any { it.id == currentSelected }) {
+                    currentSelected
+                } else {
+                    fetched.firstOrNull { it.supportsImageOutput }?.id
+                        ?: fetched.firstOrNull()?.id
+                        ?: currentSelected
+                }
+                GeminiApiPreferences.saveSelectedModel(context, nextSelected)
+                _uiState.update { s ->
+                    s.copy(
+                        geminiApiState = s.geminiApiState.copy(
+                            hasSavedKey = true,
+                            isFetchingModels = false,
+                            availableModels = fetched,
+                            selectedModel = nextSelected,
+                            modelsStatusMessage = "${fetched.size} modèle(s) Gemini disponible(s) chargé(s).",
+                            modelsErrorMessage = null
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { s ->
+                    s.copy(
+                        geminiApiState = s.geminiApiState.copy(
+                            isFetchingModels = false,
+                            modelsStatusMessage = null,
+                            modelsErrorMessage = err.localizedMessage ?: "Impossible de récupérer les modèles Gemini."
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -267,7 +439,7 @@ class StudioViewModel : ViewModel() {
                     if (isPsd) {
                         context.contentResolver.openInputStream(uri)?.use { stream ->
                             val doc = PsdParser.parse(stream)
-                            val bones = RigEngine.createDefaultSkeleton(doc.width, doc.height)
+                            val bones = AutoRigEngine.detectAndBuildSkeleton(doc.width, doc.height, doc.layers)
                             val boundLayers = RigEngine.autoBindLayersToBones(doc.layers, bones)
                             val composite = RigEngine.renderFrameToBitmap(
                                 PuppetProject(
@@ -299,12 +471,13 @@ class StudioViewModel : ViewModel() {
                         val isEmptyProject = current.layers.isEmpty()
                         val w = if (isEmptyProject) clean.width else current.canvasWidth
                         val h = if (isEmptyProject) clean.height else current.canvasHeight
-                        val bones = if (current.bones.isEmpty() || isEmptyProject) {
-                            RigEngine.createDefaultSkeleton(w, h)
-                        } else {
-                            current.bones
-                        }
                         val lower = fileName.lowercase()
+                        val isBg = "fond" in lower || "background" in lower
+                        val bones = when {
+                            isEmptyProject -> AutoRigEngine.detectAndBuildSkeleton(w, h, sourceImage = clean)
+                            current.bones.isEmpty() -> AutoRigEngine.detectAndBuildSkeleton(w, h, current.layers, clean)
+                            else -> current.bones
+                        }
                         val role = RigEngine.inferBoneRoleForLayerName(fileName)
                         val targetBone = bones.find { it.role == role } ?: bones.firstOrNull()
                         val newLayer = PuppetLayer(
@@ -314,9 +487,9 @@ class StudioViewModel : ViewModel() {
                             y = 0f,
                             pivotX = targetBone?.restX ?: (clean.width / 2f),
                             pivotY = targetBone?.restY ?: (clean.height / 2f),
-                            parentBoneId = if ("fond" in lower || "background" in lower) null else targetBone?.id,
+                            parentBoneId = if (isBg) null else targetBone?.id,
                             zOrder = if (isEmptyProject) 0 else (current.layers.maxOfOrNull { it.zOrder } ?: -1) + 1,
-                            isBackground = "fond" in lower || "background" in lower,
+                            isBackground = isBg,
                             isHairOrAccessory = "cheveu" in lower || "hair" in lower || "mèche" in lower || "accessoire" in lower,
                             isHalo = "halo" in lower
                         )
@@ -396,14 +569,9 @@ class StudioViewModel : ViewModel() {
                         if (isNew && index == 0) {
                             canvasW = clean.width
                             canvasH = clean.height
-                            bones = RigEngine.createDefaultSkeleton(canvasW, canvasH)
-                        } else if (bones.isEmpty()) {
-                            bones = RigEngine.createDefaultSkeleton(canvasW, canvasH)
                         }
 
                         val lower = name.lowercase()
-                        val role = RigEngine.inferBoneRoleForLayerName(name)
-                        val bone = bones.find { it.role == role } ?: bones.firstOrNull()
                         val isBg = "fond" in lower || "background" in lower
 
                         createdLayers.add(
@@ -412,9 +580,9 @@ class StudioViewModel : ViewModel() {
                                 bitmap = clean,
                                 x = 0f,
                                 y = 0f,
-                                pivotX = bone?.restX ?: (clean.width / 2f),
-                                pivotY = bone?.restY ?: (clean.height / 2f),
-                                parentBoneId = if (isBg) null else bone?.id,
+                                pivotX = clean.width / 2f,
+                                pivotY = clean.height / 2f,
+                                parentBoneId = null,
                                 zOrder = baseZ++,
                                 isBackground = isBg,
                                 isHairOrAccessory = "cheveu" in lower || "hair" in lower || "mèche" in lower || "accessoire" in lower,
@@ -425,17 +593,33 @@ class StudioViewModel : ViewModel() {
 
                     if (createdLayers.isEmpty()) error("Aucune image PNG valide trouvée")
                     if (isNew) {
+                        bones = AutoRigEngine.detectAndBuildSkeleton(
+                            canvasW,
+                            canvasH,
+                            createdLayers,
+                            createdLayers.last().bitmap
+                        )
+                        val boundLayers = RigEngine.autoBindLayersToBones(createdLayers, bones)
                         PuppetProject(
-                            name = "Pantin_${createdLayers.size}_Calques",
+                            name = "Pantin_${boundLayers.size}_Calques",
                             canvasWidth = canvasW,
                             canvasHeight = canvasH,
-                            layers = createdLayers,
+                            layers = boundLayers,
                             bones = bones,
-                            sourceImage = createdLayers.last().bitmap
+                            sourceImage = boundLayers.last().bitmap
                         )
                     } else {
+                        if (bones.isEmpty()) {
+                            bones = AutoRigEngine.detectAndBuildSkeleton(
+                                canvasW,
+                                canvasH,
+                                existing.layers + createdLayers,
+                                createdLayers.last().bitmap
+                            )
+                        }
+                        val boundNew = RigEngine.autoBindLayersToBones(createdLayers, bones)
                         existing.copy(
-                            layers = existing.layers + createdLayers,
+                            layers = existing.layers + boundNew,
                             bones = bones
                         )
                     }
@@ -628,7 +812,15 @@ class StudioViewModel : ViewModel() {
                     )
                 }
 
-                when (val result = aiDecomposer.generatePart(referenceBitmap, spec)) {
+                val apiCfg = _uiState.value.geminiApiState
+                when (
+                    val result = aiDecomposer.generatePart(
+                        sourceImage = referenceBitmap,
+                        spec = spec,
+                        modelName = apiCfg.selectedModel,
+                        customApiKey = apiCfg.apiKeyInput
+                    )
+                ) {
                     is DecomposePartResult.Success -> {
                         val candidate = result.candidate
                         val isEmpty = !spec.isBackground && aiDecomposer.isEffectivelyEmpty(candidate.processedBitmap)
@@ -706,7 +898,7 @@ class StudioViewModel : ViewModel() {
         val candidate = _uiState.value.decomposeState.candidates.find { it.spec == spec } ?: return
         applyProjectUpdate { proj ->
             val bones = if (proj.bones.isEmpty()) {
-                RigEngine.createDefaultSkeleton(proj.canvasWidth, proj.canvasHeight)
+                AutoRigEngine.detectAndBuildSkeleton(proj.canvasWidth, proj.canvasHeight, proj.layers, proj.sourceImage)
             } else proj.bones
             val targetBone = bones.find { it.role == spec.defaultBoneRole } ?: bones.firstOrNull()
             val newLayer = PuppetLayer(
@@ -755,7 +947,15 @@ class StudioViewModel : ViewModel() {
                     )
                 )
             }
-            when (val res = aiDecomposer.generatePart(referenceBitmap, spec)) {
+            val apiCfg = _uiState.value.geminiApiState
+            when (
+                val res = aiDecomposer.generatePart(
+                    sourceImage = referenceBitmap,
+                    spec = spec,
+                    modelName = apiCfg.selectedModel,
+                    customApiKey = apiCfg.apiKeyInput
+                )
+            ) {
                 is DecomposePartResult.Success -> {
                     _uiState.update { s ->
                         val next = s.decomposeState.candidates.filterNot { it.spec == spec } + res.candidate
@@ -929,7 +1129,7 @@ class StudioViewModel : ViewModel() {
     fun validateRig() {
         applyProjectUpdate { proj ->
             val bones = if (proj.bones.isEmpty()) {
-                RigEngine.createDefaultSkeleton(proj.canvasWidth, proj.canvasHeight)
+                AutoRigEngine.detectAndBuildSkeleton(proj.canvasWidth, proj.canvasHeight, proj.layers, proj.sourceImage)
             } else proj.bones
             val bound = RigEngine.autoBindLayersToBones(proj.layers, bones)
             proj.copy(bones = bones, layers = bound, isRigValidated = true)
@@ -939,6 +1139,99 @@ class StudioViewModel : ViewModel() {
                 activeSection = StudioSection.ANIMATE,
                 statusMessage = "Rig validé ! Prêt pour l'animation."
             )
+        }
+    }
+
+    /**
+     * Re-detects and places all 15 skeleton joints automatically based on the character's
+     * current silhouette, face position, arms, halo, and framing (offline, instant).
+     */
+    fun autoFitSkeletonOffline() {
+        val proj = _uiState.value.project
+        if (proj.layers.isEmpty() && proj.sourceImage == null) {
+            _uiState.update { it.copy(statusMessage = "Importez d'abord un personnage pour placer les points.") }
+            return
+        }
+        viewModelScope.launch {
+            val fittedBones = withContext(Dispatchers.Default) {
+                AutoRigEngine.detectAndBuildSkeleton(
+                    canvasWidth = proj.canvasWidth,
+                    canvasHeight = proj.canvasHeight,
+                    layers = proj.layers,
+                    sourceImage = proj.sourceImage
+                )
+            }
+            applyProjectUpdate { cur ->
+                val bound = RigEngine.autoBindLayersToBones(cur.layers, fittedBones)
+                cur.copy(bones = fittedBones, layers = bound, isRigValidated = false)
+            }
+            _uiState.update {
+                it.copy(
+                    showSkeletonOverlay = true,
+                    statusMessage = "Points du squelette replacés automatiquement sur le personnage"
+                )
+            }
+        }
+    }
+
+    /**
+     * Uses Gemini Vision (Firebase AI Logic or user's custom Gemini API key) to pinpoint
+     * the exact 15 anatomical joints for complex or foreshortened poses.
+     */
+    fun autoRigWithAi() {
+        val state = _uiState.value
+        val proj = state.project
+        val refBitmap = proj.sourceImage ?: if (proj.layers.isNotEmpty()) {
+            RigEngine.renderFrameToBitmap(proj, frame = 0, transparentBackground = false)
+        } else null
+        if (refBitmap == null) {
+            _uiState.update { it.copy(statusMessage = "Importez d'abord un personnage pour lancer l'Auto-Rig IA.") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isBusy = true, busyMessage = "Analyse de la pose par Gemini...")
+            }
+            val apiCfg = _uiState.value.geminiApiState
+            val res = aiDecomposer.detectSkeletonJoints(
+                sourceImage = refBitmap,
+                selectedModelId = apiCfg.selectedModel,
+                customApiKey = apiCfg.apiKeyInput
+            )
+            res.onSuccess { normMap ->
+                val fallback = if (proj.bones.isNotEmpty()) {
+                    proj.bones
+                } else {
+                    AutoRigEngine.detectAndBuildSkeleton(proj.canvasWidth, proj.canvasHeight, proj.layers, refBitmap)
+                }
+                val aiBones = AutoRigEngine.buildSkeletonFromNormalizedMap(
+                    canvasWidth = proj.canvasWidth,
+                    canvasHeight = proj.canvasHeight,
+                    normalizedCoords = normMap,
+                    fallback = fallback
+                )
+                applyProjectUpdate { cur ->
+                    val bound = RigEngine.autoBindLayersToBones(cur.layers, aiBones)
+                    cur.copy(bones = aiBones, layers = bound, isRigValidated = false)
+                }
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = null,
+                        showSkeletonOverlay = true,
+                        statusMessage = "Articulations placées avec précision par Gemini Vision"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = null,
+                        statusMessage = err.localizedMessage ?: "Échec de l'Auto-Rig IA"
+                    )
+                }
+            }
         }
     }
 
@@ -1066,6 +1359,10 @@ class StudioViewModel : ViewModel() {
     }
 
     fun applySpringPhysicsPreset(presetName: String) {
+        if (presetName == "Head Nod") {
+            applyHeadNodAnimationPreset()
+            return
+        }
         applyProjectUpdate { proj ->
             val nextPhys = when (presetName) {
                 "Spring" -> proj.physics.copy(
@@ -1089,6 +1386,157 @@ class StudioViewModel : ViewModel() {
             proj.copy(physics = nextPhys)
         }
         _uiState.update { it.copy(statusMessage = "Préréglage « $presetName » appliqué") }
+    }
+
+    /**
+     * Generates smooth vector-style head nod / tilt keyframes ("Barre / Hochement de tête")
+     * across Head, Neck, Chest, Halo and Left Arm with spring hair follow-through.
+     */
+    fun applyHeadNodAnimationPreset() {
+        applyProjectUpdate { proj ->
+            val bones = if (proj.bones.isEmpty()) {
+                AutoRigEngine.detectAndBuildSkeleton(proj.canvasWidth, proj.canvasHeight, proj.layers, proj.sourceImage)
+            } else proj.bones
+
+            val headId = bones.find { it.role == BoneRole.HEAD }?.id
+            val neckId = bones.find { it.role == BoneRole.NECK }?.id
+            val chestId = bones.find { it.role == BoneRole.CHEST }?.id
+            val haloId = bones.find { it.role == BoneRole.HALO_CENTER }?.id
+            val shoulderLId = bones.find { it.role == BoneRole.SHOULDER_L }?.id
+
+            val targetIds = setOfNotNull(headId, neckId, chestId, haloId, shoulderLId)
+            val kept = proj.keyframes.filterNot { it.targetBoneId in targetIds }
+            val generated = buildList {
+                headId?.let { id ->
+                    add(Keyframe(frame = 0, targetBoneId = id, rotationDeg = 0f, curve = InterpolationCurve.S_CURVE))
+                    add(Keyframe(frame = 20, targetBoneId = id, rotationDeg = 14f, curve = InterpolationCurve.S_CURVE))
+                    add(Keyframe(frame = 45, targetBoneId = id, rotationDeg = -10f, curve = InterpolationCurve.SPRING))
+                    add(Keyframe(frame = 75, targetBoneId = id, rotationDeg = 12f, curve = InterpolationCurve.S_CURVE))
+                    add(Keyframe(frame = 100, targetBoneId = id, rotationDeg = -6f, curve = InterpolationCurve.EASE))
+                    add(Keyframe(frame = 120, targetBoneId = id, rotationDeg = 0f, curve = InterpolationCurve.S_CURVE))
+                }
+                neckId?.let { id ->
+                    add(Keyframe(frame = 0, targetBoneId = id, rotationDeg = 0f, curve = InterpolationCurve.S_CURVE))
+                    add(Keyframe(frame = 24, targetBoneId = id, rotationDeg = 6f, curve = InterpolationCurve.S_CURVE))
+                    add(Keyframe(frame = 75, targetBoneId = id, rotationDeg = -5f, curve = InterpolationCurve.S_CURVE))
+                    add(Keyframe(frame = 120, targetBoneId = id, rotationDeg = 0f, curve = InterpolationCurve.S_CURVE))
+                }
+                chestId?.let { id ->
+                    add(Keyframe(frame = 0, targetBoneId = id, rotationDeg = 0f, curve = InterpolationCurve.S_CURVE))
+                    add(Keyframe(frame = 30, targetBoneId = id, rotationDeg = 4f, curve = InterpolationCurve.S_CURVE))
+                    add(Keyframe(frame = 90, targetBoneId = id, rotationDeg = -3f, curve = InterpolationCurve.S_CURVE))
+                    add(Keyframe(frame = 120, targetBoneId = id, rotationDeg = 0f, curve = InterpolationCurve.S_CURVE))
+                }
+                haloId?.let { id ->
+                    add(Keyframe(frame = 0, targetBoneId = id, rotationDeg = 0f, curve = InterpolationCurve.LINEAR))
+                    add(Keyframe(frame = 120, targetBoneId = id, rotationDeg = 36f, curve = InterpolationCurve.LINEAR))
+                }
+                shoulderLId?.let { id ->
+                    add(Keyframe(frame = 0, targetBoneId = id, rotationDeg = 0f, curve = InterpolationCurve.S_CURVE))
+                    add(Keyframe(frame = 35, targetBoneId = id, rotationDeg = -12f, curve = InterpolationCurve.SPRING))
+                    add(Keyframe(frame = 120, targetBoneId = id, rotationDeg = 0f, curve = InterpolationCurve.S_CURVE))
+                }
+            }
+            proj.copy(
+                bones = bones,
+                keyframes = kept + generated,
+                physics = proj.physics.copy(springEnabled = true),
+                isRigValidated = true
+            )
+        }
+        _uiState.update {
+            it.copy(
+                activeCurve = InterpolationCurve.S_CURVE,
+                statusMessage = "Animation « Hochement de tête » appliquée (120 frames)"
+            )
+        }
+    }
+
+    /**
+     * Enhances / cleans the selected recalqued layer using Gemini AI ("Recalque vectoriel IA")
+     * while preserving exact placement, parent bone, pivot and z-order.
+     */
+    fun enhanceSelectedLayerWithAi() {
+        val state = _uiState.value
+        val targetLayer = state.project.layers.find { it.id == state.selectedLayerId }
+            ?: state.project.layers.lastOrNull { !it.isBackground }
+            ?: state.project.layers.firstOrNull()
+        if (targetLayer == null) {
+            _uiState.update { it.copy(statusMessage = "Importez ou créez d'abord des calques à améliorer.") }
+            return
+        }
+
+        decomposeJob?.cancel()
+        decomposeJob = viewModelScope.launch {
+            _uiState.update { s ->
+                s.copy(
+                    decomposeState = s.decomposeState.copy(
+                        isRunning = true,
+                        currentSpecName = "Recalque IA : ${targetLayer.name}",
+                        completedCount = 0,
+                        totalRequested = 1,
+                        quotaErrorMessage = null,
+                        lastErrorMessage = null
+                    )
+                )
+            }
+
+            val apiCfg = _uiState.value.geminiApiState
+            when (
+                val res = aiDecomposer.enhanceLayer(
+                    layerBitmap = targetLayer.bitmap,
+                    partName = targetLayer.name,
+                    isBackground = targetLayer.isBackground,
+                    modelName = apiCfg.selectedModel,
+                    customApiKey = apiCfg.apiKeyInput
+                )
+            ) {
+                is DecomposePartResult.Success -> {
+                    val cleaned = res.candidate.processedBitmap
+                    applyProjectUpdate { proj ->
+                        proj.copy(
+                            layers = proj.layers.map { l ->
+                                if (l.id == targetLayer.id) l.copy(bitmap = cleaned) else l
+                            }
+                        )
+                    }
+                    _uiState.update { s ->
+                        s.copy(
+                            decomposeState = s.decomposeState.copy(
+                                isRunning = false,
+                                currentSpecName = null,
+                                completedCount = 1
+                            ),
+                            statusMessage = "Calque « ${targetLayer.name} » recalqué et amélioré par l'IA"
+                        )
+                    }
+                }
+                is DecomposePartResult.QuotaReached -> {
+                    _uiState.update { s ->
+                        s.copy(
+                            decomposeState = s.decomposeState.copy(
+                                isRunning = false,
+                                currentSpecName = null,
+                                quotaErrorMessage = res.shortMessage
+                            ),
+                            statusMessage = res.shortMessage
+                        )
+                    }
+                }
+                is DecomposePartResult.Failure -> {
+                    _uiState.update { s ->
+                        s.copy(
+                            decomposeState = s.decomposeState.copy(
+                                isRunning = false,
+                                currentSpecName = null,
+                                lastErrorMessage = res.message
+                            ),
+                            statusMessage = res.message
+                        )
+                    }
+                }
+            }
+        }
     }
 
     // --- Save / Load / Export ---
@@ -1263,6 +1711,26 @@ class StudioViewModel : ViewModel() {
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(isBusy = false, busyMessage = null, exportProgress = null, statusMessage = "Erreur MP4 : ${err.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun exportSvgToUri(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Export SVG vectoriel animé...") }
+            val res = withContext(Dispatchers.IO) {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    ExportEngine.exportAnimatedSvg(_uiState.value.project, out)
+                } ?: Result.failure(IllegalStateException("Impossible d'ouvrir le fichier SVG"))
+            }
+            res.onSuccess {
+                _uiState.update {
+                    it.copy(isBusy = false, busyMessage = null, statusMessage = "Animation SVG vectorielle exportée avec succès")
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(isBusy = false, busyMessage = null, statusMessage = "Erreur SVG : ${err.localizedMessage}")
                 }
             }
         }
